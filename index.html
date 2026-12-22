@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'></svg>" />
+    <title>npm-in-browser · prototype</title>
+    <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.css" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      body {
+        margin: 0;
+        display: grid;
+        grid-template-columns: 340px 1fr 1fr;
+        gap: 12px;
+        padding: 12px;
+        height: 100vh;
+        box-sizing: border-box;
+        background: #111418;
+        color: #e6e9ee;
+      }
+      h1 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+      .panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+      .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+      .badge {
+        font-size: 11px; padding: 3px 8px; border-radius: 999px;
+        background: #1d232b; border: 1px solid #2b333d; color: #9fb0c3;
+      }
+      .badge.on { background: #10331f; border-color: #1d6b3f; color: #57e08f; }
+      .badge.off { background: #331a1a; border-color: #6b2a2a; color: #ff8a8a; }
+      .badge.warn { background: #33290f; border-color: #6b541d; color: #ffcf57; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+      td { padding: 3px 4px; border-bottom: 1px solid #1d232b; }
+      td:last-child { text-align: right; color: #cfe3ff; }
+      #log {
+        flex: 1; min-height: 60px; overflow: auto;
+        font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background: #0b0e11; border: 1px solid #1d232b; border-radius: 8px;
+        padding: 8px; white-space: pre-wrap; color: #93a4b8;
+      }
+      .tabs { display: flex; gap: 4px; align-items: center; }
+      .tab {
+        font: 12px ui-monospace, monospace; padding: 4px 10px; border-radius: 6px;
+        background: #1d232b; border: 1px solid #2b333d; color: #9fb0c3; cursor: pointer;
+      }
+      .tab.active { background: #24303d; border-color: #3d5a78; color: #cfe3ff; }
+      .tab.modified::after { content: " *"; color: #ffcf57; }
+      .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      button.act {
+        font: 12px ui-sans-serif, system-ui; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+        background: #1b3a5b; border: 1px solid #2f5c8a; color: #cfe3ff;
+      }
+      button.act:hover { background: #21476e; }
+      button.act.secondary { background: #1d232b; border-color: #2b333d; color: #9fb0c3; }
+      #editor { flex: 1; min-height: 0; border: 1px solid #2b333d; border-radius: 8px; overflow: hidden; }
+      .CodeMirror { height: 100%; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0b0e11; color: #d6e2f0; }
+      .CodeMirror-gutters { background: #0b0e11; border-right: 1px solid #1d232b; }
+      #stage { border: 1px solid #2b333d; border-radius: 10px; background: #fff; overflow: hidden; min-height: 0; }
+      #demo { width: 100%; height: 100%; border: 0; background: #fff; }
+      .hint { font-size: 11px; color: #6f8095; line-height: 1.4; }
+    </style>
+  </head>
+  <body>
+    <div class="panel">
+      <h1>npm-in-browser · прототип</h1>
+      <div class="badges" id="badges"></div>
+      <table id="stats"></table>
+      <div id="log"></div>
+      <div class="hint" id="hint">
+        Пребандл приходит готовым, затем в фоне собирается тот же граф в браузере. Правки исполняются воркером.
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <div class="tabs" id="tabs"></div>
+        <span style="flex:1"></span>
+        <button class="act" id="run">Run ▸</button>
+        <button class="act secondary" id="add-datefns">+ date-fns</button>
+        <button class="act secondary" id="reset">reset</button>
+      </div>
+      <div id="editor"></div>
+    </div>
+
+    <div id="stage"><iframe id="demo" title="demo"></iframe></div>
+
+    <script src="/vendor/codemirror/lib/codemirror.js"></script>
+    <script src="/vendor/codemirror/mode/javascript/javascript.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
