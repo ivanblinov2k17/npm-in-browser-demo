@@ -387,7 +387,8 @@ async function main() {
 
   state.isolated = window.crossOriginIsolated === true;
   state.sab = typeof SharedArrayBuffer;
-  state.mode = state.isolated && state.sab === 'function' ? 'sab' : 'copy';
+  const wantCopy = new URLSearchParams(location.search).get('mode') === 'copy';
+  state.mode = !wantCopy && state.isolated && state.sab === 'function' ? 'sab' : 'copy';
   if (state.mode === 'sab') {
     sab = new SharedArrayBuffer(SAB_BYTES);
     ctrl = new Int32Array(sab, 0, 4);
