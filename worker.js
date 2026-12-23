@@ -40,6 +40,7 @@ const stats = {
 const memo = new Map(); // vpath -> Uint8Array | null (отрицательный кеш)
 const packages = new Map(); // name -> { name, version, json, base }
 const manifests = new Map(); // url -> json
+const fileSets = new Map(); // pkgKey -> Promise<Set<string> | null> (список файлов с прокси)
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -355,8 +356,25 @@ function resolveExports(exportsField, sub) {
   return undefined;
 }
 
+function loadFileSet(pkgKey) {
+  if (fileSets.has(pkgKey)) return fileSets.get(pkgKey);
+  const job = (async () => {
+    // /list есть только у серверного прокси; на статическом хостинге — null
+    if (STATIC) return null;
+    const bytes = await fetchBytes(`/list/${pkgKey}`);
+    if (!bytes) return null;
+    const arr = JSON.parse(dec.decode(bytes));
+    return new Set(arr.map((p) => String(p).replace(/^\/+/, '')));
+  })().catch(() => null);
+  fileSets.set(pkgKey, job);
+  return job;
+}
+
 async function fileExists(pkg, file) {
-  return (await readPkgFile(`${pkg.name}@${pkg.version}`, file)) !== null;
+  const pkgKey = `${pkg.name}@${pkg.version}`;
+  const set = await loadFileSet(pkgKey);
+  if (set) return set.has(file);
+  return (await readPkgFile(pkgKey, file)) !== null;
 }
 
 function resolveRel(baseDir, target) {
@@ -376,7 +394,10 @@ async function probe(pkg, target, depth = 0) {
   }
 
   if (depth < 2) {
-    const dirPj = await readPkgFile(`${pkg.name}@${pkg.version}`, (clean ? clean + '/' : '') + 'package.json');
+    const dirPjPath = (clean ? clean + '/' : '') + 'package.json';
+    const dirPj = (await fileExists(pkg, dirPjPath))
+      ? await readPkgFile(`${pkg.name}@${pkg.version}`, dirPjPath)
+      : null;
     if (dirPj) {
       try {
         const pj = JSON.parse(dec.decode(dirPj));
