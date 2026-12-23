@@ -11,12 +11,13 @@
 // В обоих режимах: OPFS-кеш через FileSystemSyncAccessHandle (синхронный ввод-вывод
 // внутри воркера, изоляция не нужна) + резолв npm-пакетов через registry-прокси.
 
-importScripts('/vendor/esbuild.min.js');
+importScripts('vendor/esbuild.min.js');
 
 const DATA_OFFSET = 64;
 const SAB_BYTES = 16 * 1024 * 1024;
 
 let MODE = 'copy';
+let STATIC = false; // статический хостинг (GitHub Pages): нет прокси, пакеты берём с CDN
 let SAB = null;
 let CTRL = null;
 let opfsRoot = null;
@@ -148,6 +149,68 @@ function fetchBytes(url) {
   return MODE === 'sab' ? fetchViaBridge(url) : fetchDirect(url);
 }
 
+// ---------------------------------------------------------- статический CDN
+//
+// На GitHub Pages нет нашего прокси, зато jsDelivr и unpkg отдают файлы npm
+// пофайлово с CORS/CORP и умеют резолвить semver-диапазоны в package.json.
+// Это тот же принцип "файл по требованию", только источник — публичный CDN.
+
+const CDN_BASES = ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com'];
+
+function cdnPkgPath(nameOrPkgKey, version, file) {
+  // "@scope/name" -> "@scope/name" (не кодируем @ и / в имени пакета)
+  const name = nameOrPkgKey
+    .split('/')
+    .map((s) => encodeURIComponent(s).replace(/^%40/i, '@'))
+    .join('/');
+  const base = version ? `${name}@${encodeURIComponent(version)}` : name;
+  if (!file) return base;
+  return `${base}/${file.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+async function fetchCdnUrl(url) {
+  stats.networkFetches++;
+  try {
+    const res = await fetch(url);
+    if (res.status === 404 || res.status === 400) return { bytes: null, retry: false };
+    if (!res.ok) return { bytes: null, retry: true };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    stats.bytesFetched += bytes.length;
+    return { bytes, retry: false };
+  } catch {
+    return { bytes: null, retry: true };
+  }
+}
+
+// jsDelivr — основной источник. На unpkg падаем только при сетевой ошибке
+// или 5xx/403/429, но НЕ на 404: unpkg умеет «дорисовывать» .js к
+// несуществующим путям, и это ломает probing расширений.
+async function fetchCdnPath(relPath) {
+  for (let i = 0; i < CDN_BASES.length; i++) {
+    const { bytes, retry } = await fetchCdnUrl(`${CDN_BASES[i]}/${relPath}`);
+    if (bytes) return bytes;
+    if (!retry) return null;
+  }
+  return null;
+}
+
+async function loadManifestFromCdn(name, spec) {
+  const key = `${name}@${spec}`;
+  if (manifests.has(key)) return manifests.get(key);
+  const bytes = await fetchCdnPath(`${cdnPkgPath(name, spec)}/package.json`);
+  if (!bytes) throw new Error(`manifest not found: ${name}@${spec} (CDN)`);
+  const json = JSON.parse(dec.decode(bytes));
+  manifests.set(key, json);
+  return json;
+}
+
+function fetchCdnFile(pkgKey, file) {
+  const at = pkgKey.lastIndexOf('@');
+  const name = pkgKey.slice(0, at);
+  const version = pkgKey.slice(at + 1);
+  return fetchCdnPath(cdnPkgPath(name, version, file));
+}
+
 // --------------------------------------------------------- виртуальная ФС
 
 const inflightReads = new Map(); // vpath -> Promise<Uint8Array|null>
@@ -170,7 +233,7 @@ async function readPkgFile(pkgKey, file) {
       return cached;
     }
     const url = `/file/${pkgKey}/${file}`;
-    const bytes = await fetchBytes(url);
+    const bytes = STATIC ? await fetchCdnFile(pkgKey, file) : await fetchBytes(url);
     if (bytes) {
       stats.filesLoaded++;
       await opfsWrite(pkgKey, file, bytes);
@@ -203,7 +266,7 @@ async function mountPackage(name, range) {
   const job = (async () => {
     const spec = VERSIONS[name] || range || 'latest';
     const url = `/registry/${name}@${encodeURIComponent(spec)}`;
-    const json = await loadPackageJson(url);
+    const json = STATIC ? await loadManifestFromCdn(name, spec) : await loadPackageJson(url);
     const pkg = {
       name,
       version: json.version,
@@ -455,7 +518,7 @@ function makeOptions() {
 async function ensureEsbuild() {
   if (!esbuildReady) {
     esbuildReady = self.esbuild
-      .initialize({ wasmURL: '/vendor/esbuild.wasm', worker: false })
+      .initialize({ wasmURL: new URL('vendor/esbuild.wasm', self.location.href).href, worker: false })
       .then(() => log('esbuild initialized', { version: self.esbuild.version }));
   }
   return esbuildReady;
@@ -509,13 +572,14 @@ self.onmessage = async (e) => {
   try {
     if (msg.type === 'init') {
       MODE = msg.mode;
+      STATIC = !!msg.static;
       SAB = msg.sab || null;
       CTRL = SAB ? new Int32Array(SAB, 0, 4) : null;
       SOURCES = msg.sources || {};
       VERSIONS = msg.versions || {};
       stats.mode = MODE;
       await initFs();
-      self.postMessage({ type: 'ready', mode: MODE, isolated: self.crossOriginIsolated, sab: typeof SharedArrayBuffer });
+      self.postMessage({ type: 'ready', mode: MODE, static: STATIC, isolated: self.crossOriginIsolated, sab: typeof SharedArrayBuffer });
       return;
     }
     if (msg.type === 'build') {

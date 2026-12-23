@@ -1,7 +1,7 @@
 /* global SharedArrayBuffer, Atomics, CodeMirror */
 const SAB_BYTES = 16 * 1024 * 1024;
 const DATA_OFFSET = 64;
-const THEME_CSS_URL = '/jsdemo/css/dx.fluent.blue.light.css';
+const THEME_CSS_URL = 'demo-assets/dx.fluent.blue.light.css';
 const PROFILE_KEY = 'prebuild-profile:colorbox';
 
 // Точные версии — как в Site.currentDemo.packages. Диапазон тоже можно.
@@ -29,6 +29,7 @@ const SEED_PROFILE = [
 const state = {
   phase: 'boot',
   mode: null,
+  backend: null, // 'server' (registry-прокси) | 'static' (GitHub Pages + CDN)
   isolated: false,
   sab: null,
   prebuild: null,
@@ -82,6 +83,7 @@ function badge(text, kind) {
 function renderBadges() {
   el.badges.innerHTML = '';
   badge(`mode: ${state.mode || '…'}`, state.mode === 'sab' ? 'on' : '');
+  if (state.backend) badge(`backend: ${state.backend === 'static' ? 'static CDN' : 'proxy'}`, state.backend === 'server' ? 'on' : 'warn');
   badge(`isolated: ${state.isolated}`, state.isolated ? 'on' : 'off');
   badge(`SAB: ${state.sab || 'undefined'}`, state.sab ? 'on' : 'off');
   if (state.prebuild) {
@@ -196,23 +198,51 @@ function learnProfile(packages) {
 
 async function renderPrebuilt(files) {
   const t0 = performance.now();
-  const res = await fetch('/prebuild', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sources: files, packages: profile() }),
-  });
-  if (!res.ok) throw new Error(`prebuild ${res.status}: ${await res.text()}`);
-  const js = await res.text();
+  let js = null;
+  let meta = null;
+
+  // 1) основной путь: серверный /prebuild (нативный esbuild + кеш)
+  try {
+    const res = await fetch('prebuild', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sources: files, packages: profile() }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('javascript')) throw new Error(`prebuild ${res.status}`);
+    js = await res.text();
+    state.backend = 'server';
+    meta = {
+      hash: res.headers.get('X-Prebuild-Hash'),
+      cached: res.headers.get('X-Prebuild-Cached') === 'true',
+      ms: Number(res.headers.get('X-Prebuild-Ms') || 0),
+      totalMs: Number(res.headers.get('X-Prebuild-TotalMs') || 0),
+    };
+  } catch (err) {
+    // 2) статический хостинг (GitHub Pages): бэкенда нет — берём заготовленный бандл
+    state.backend = 'static';
+    try {
+      const res = await fetch('prebuild/colorbox.js');
+      if (!res.ok) throw new Error(`static prebuild ${res.status}`);
+      js = await res.text();
+      meta = { hash: 'static-colorbox', cached: true, ms: 0, totalMs: 0 };
+    } catch (err2) {
+      log(`prebuild failed: ${err} / ${err2}`);
+      renderBadges();
+      return;
+    }
+  }
+
   setDemo(js);
   state.renderMs = performance.now() - t0;
   state.prebuild = {
-    hash: res.headers.get('X-Prebuild-Hash'),
-    cached: res.headers.get('X-Prebuild-Cached') === 'true',
-    ms: Number(res.headers.get('X-Prebuild-Ms') || 0),
-    totalMs: Number(res.headers.get('X-Prebuild-TotalMs') || 0),
+    hash: meta.hash,
+    cached: meta.cached,
+    ms: meta.ms,
+    totalMs: meta.totalMs || Math.round(state.renderMs),
     bytes: js.length,
   };
-  log(`prebuild: ${Math.round(state.renderMs)} ms (сервер ${state.prebuild.ms} ms, ${state.prebuild.cached ? 'кеш' : 'сборка'})`);
+  log(`prebuild: ${Math.round(state.renderMs)} ms (${state.backend === 'static' ? 'статический бандл' : `сервер ${state.prebuild.ms} ms, ${state.prebuild.cached ? 'кеш' : 'сборка'}`})`);
   renderBadges();
   renderStats();
 }
@@ -220,7 +250,7 @@ async function renderPrebuilt(files) {
 // ----------------------------------------------------------------- worker
 
 function startWorker() {
-  worker = new Worker('/worker.js');
+  worker = new Worker('worker.js');
 
   worker.onmessage = async (e) => {
     const msg = e.data;
@@ -289,7 +319,7 @@ function startWorker() {
     }
   };
 
-  worker.postMessage({ type: 'init', mode: state.mode, sab, sources: toVfs(docs), versions: VERSIONS });
+  worker.postMessage({ type: 'init', mode: state.mode, static: state.backend === 'static', sab, sources: toVfs(docs), versions: VERSIONS });
 }
 
 function startBuild(reason) {
@@ -311,9 +341,9 @@ function setBusyUi(isBusy) {
 
 async function loadSources() {
   const [app, index, css] = await Promise.all([
-    fetch('/sources/App.js').then((r) => r.text()),
-    fetch('/sources/index.js').then((r) => r.text()),
-    fetch('/sources/styles.css').then((r) => r.text()),
+    fetch('sources/App.js').then((r) => r.text()),
+    fetch('sources/index.js').then((r) => r.text()),
+    fetch('sources/styles.css').then((r) => r.text()),
   ]);
   docs['App.js'] = app;
   docs['index.js'] = index;
