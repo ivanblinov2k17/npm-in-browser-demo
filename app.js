@@ -3,12 +3,11 @@ const SAB_BYTES = 16 * 1024 * 1024;
 const DATA_OFFSET = 64;
 const THEME_CSS_URL = 'demo-assets/dx.fluent.blue.light.css';
 const PROFILE_KEY = 'prebuild-profile:colorbox';
-// На localhost есть server.mjs с /prebuild и registry-прокси; на статическом
-// хостинге (GitHub Pages) бэкенда нет — работаем через CDN.
-// Для задеплоенного server.mjs можно добавить ?backend=server.
+// server.mjs при отдаче index.html инжектит window.__BACKEND__ = 'server';
+// на статическом хостинге (GitHub Pages) этой инъекции нет — работаем через CDN.
+// Для задеплоенного server.mjs можно также добавить ?backend=server.
 const LOCAL_BACKEND =
-  location.hostname === '127.0.0.1' ||
-  location.hostname === 'localhost' ||
+  window.__BACKEND__ === 'server' ||
   new URLSearchParams(location.search).get('backend') === 'server';
 
 // Точные версии — как в Site.currentDemo.packages. Диапазон тоже можно.
