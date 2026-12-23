@@ -3,6 +3,13 @@ const SAB_BYTES = 16 * 1024 * 1024;
 const DATA_OFFSET = 64;
 const THEME_CSS_URL = 'demo-assets/dx.fluent.blue.light.css';
 const PROFILE_KEY = 'prebuild-profile:colorbox';
+// На localhost есть server.mjs с /prebuild и registry-прокси; на статическом
+// хостинге (GitHub Pages) бэкенда нет — работаем через CDN.
+// Для задеплоенного server.mjs можно добавить ?backend=server.
+const LOCAL_BACKEND =
+  location.hostname === '127.0.0.1' ||
+  location.hostname === 'localhost' ||
+  new URLSearchParams(location.search).get('backend') === 'server';
 
 // Точные версии — как в Site.currentDemo.packages. Диапазон тоже можно.
 const VERSIONS = {
@@ -203,6 +210,7 @@ async function renderPrebuilt(files) {
 
   // 1) основной путь: серверный /prebuild (нативный esbuild + кеш)
   try {
+    if (!LOCAL_BACKEND) throw new Error('no local backend');
     const res = await fetch('prebuild', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
