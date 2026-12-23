@@ -202,39 +202,65 @@ function learnProfile(packages) {
   }
 }
 
+function requestServerPrebuild(files) {
+  if (!LOCAL_BACKEND) return null;
+  return fetch('prebuild', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sources: files, packages: profile() }),
+  }).then(async (res) => {
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('javascript')) throw new Error(`prebuild ${res.status}`);
+    const js = await res.text();
+    return {
+      js,
+      meta: {
+        hash: res.headers.get('X-Prebuild-Hash'),
+        cached: res.headers.get('X-Prebuild-Cached') === 'true',
+        ms: Number(res.headers.get('X-Prebuild-Ms') || 0),
+        totalMs: Number(res.headers.get('X-Prebuild-TotalMs') || 0),
+      },
+    };
+  });
+}
+
 async function renderPrebuilt(files) {
   const t0 = performance.now();
   let js = null;
   let meta = null;
+  let source = 'static';
+  state.backend = LOCAL_BACKEND ? 'server' : 'static';
 
-  // 1) основной путь: серверный /prebuild (нативный esbuild + кеш)
+  // На серверном бэкенде параллельно просим /prebuild, чтобы прогреть .cache
+  // (на холодном Render это может занять десятки секунд — не блокируем первый кадр).
+  const serverJob = requestServerPrebuild(files);
+  if (serverJob) {
+    serverJob.then(
+      (r) => log(`prebuild warm: сервер ${r.meta.ms} ms, ${r.meta.cached ? 'кеш' : 'сборка'}, всего ${r.meta.totalMs} ms`),
+      () => {}
+    );
+  }
+
+  // 1) быстрый путь: готовый статический бандл для стартовых исходников
   try {
-    if (!LOCAL_BACKEND) throw new Error('no local backend');
-    const res = await fetch('prebuild', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sources: files, packages: profile() }),
-    });
-    const ct = res.headers.get('content-type') || '';
-    if (!res.ok || !ct.includes('javascript')) throw new Error(`prebuild ${res.status}`);
+    const res = await fetch('prebuild/colorbox.js');
+    if (!res.ok) throw new Error(`static prebuild ${res.status}`);
     js = await res.text();
-    state.backend = 'server';
-    meta = {
-      hash: res.headers.get('X-Prebuild-Hash'),
-      cached: res.headers.get('X-Prebuild-Cached') === 'true',
-      ms: Number(res.headers.get('X-Prebuild-Ms') || 0),
-      totalMs: Number(res.headers.get('X-Prebuild-TotalMs') || 0),
-    };
-  } catch (err) {
-    // 2) статический хостинг (GitHub Pages): бэкенда нет — берём заготовленный бандл
-    state.backend = 'static';
+    meta = { hash: 'static-colorbox', cached: true, ms: 0, totalMs: 0 };
+  } catch (errStatic) {
+    // 2) статического бандла нет — ждём серверный /prebuild
+    if (!serverJob) {
+      log(`prebuild failed: ${errStatic}`);
+      renderBadges();
+      return;
+    }
     try {
-      const res = await fetch('prebuild/colorbox.js');
-      if (!res.ok) throw new Error(`static prebuild ${res.status}`);
-      js = await res.text();
-      meta = { hash: 'static-colorbox', cached: true, ms: 0, totalMs: 0 };
-    } catch (err2) {
-      log(`prebuild failed: ${err} / ${err2}`);
+      const r = await serverJob;
+      js = r.js;
+      meta = r.meta;
+      source = 'server';
+    } catch (err) {
+      log(`prebuild failed: ${errStatic} / ${err}`);
       renderBadges();
       return;
     }
@@ -249,7 +275,13 @@ async function renderPrebuilt(files) {
     totalMs: meta.totalMs || Math.round(state.renderMs),
     bytes: js.length,
   };
-  log(`prebuild: ${Math.round(state.renderMs)} ms (${state.backend === 'static' ? 'статический бандл' : `сервер ${state.prebuild.ms} ms, ${state.prebuild.cached ? 'кеш' : 'сборка'}`})`);
+  const note =
+    source === 'server'
+      ? `сервер ${state.prebuild.ms} ms, ${state.prebuild.cached ? 'кеш' : 'сборка'}`
+      : state.backend === 'server'
+        ? 'статический бандл, сервер прогрет в фоне'
+        : 'статический бандл';
+  log(`prebuild: ${Math.round(state.renderMs)} ms (${note})`);
   renderBadges();
   renderStats();
 }
